@@ -119,4 +119,4 @@ Set `LOCKBOX_DEV_ADMIN=1` in `.env.local` to open the admin page without sign-in
 
 ## License
 
-Lockbox is free software under the [GNU Affero General Public License v3.0 only](LICENSE). Copyright (C) 2026 Ilyas Kaya. If you run a modified Lockbox for other people over a network, the AGPL asks you to offer them its source.
+Copyright (c) 2026 Kayzel. Lockbox is licensed under [AGPLNC-1.0](LICENSE). If you run a modified version for others over a network, you must offer them the corresponding source.
