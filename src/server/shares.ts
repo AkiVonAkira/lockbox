@@ -34,6 +34,8 @@ const pinContext = (id: string) => `lockbox/pin/${id}`;
 const itemsContext = (id: string) => `lockbox/items/${id}`;
 
 export function createShares(db: Db, key: Buffer, now: () => Date = () => new Date()) {
+  /** Shares with a wrong PIN whose count could not be written. Each stays shut until that count is written. */
+  const uncounted = new Set<string>();
   const row = (id: string) => db.select().from(shares).where(eq(shares.id, id)).get();
   const readItems = (id: string, sealed: string) => Item.array().parse(JSON.parse(open(key, sealed, itemsContext(id))));
 
@@ -71,14 +73,26 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
      * the same, so a guessed id says nothing. The check and the wrong-PIN counter are one transaction:
      * a wrong PIN that cannot be counted is an error, and a count that cannot be reset keeps the share
      * shut. The view count is written after it and may fail: a full disk does not keep a share shut.
+     *
+     * A count that could not be written is written by the next try, before its PIN is compared. While that
+     * fails, a right and a wrong PIN get the same error after the same work.
      */
     unlock(id: string, pin: string): Unlock {
       const at = now();
-      const result = db.transaction((tx): Unlock => {
+      if (uncounted.has(id)) {
+        db.update(shares)
+          .set({ failedAttempts: sql`${shares.failedAttempts} + 1` })
+          .where(eq(shares.id, id))
+          .run();
+        uncounted.delete(id);
+      }
+      let wrong = false;
+      const check = (tx: Pick<Db, "select" | "update">): Unlock => {
         const share = tx.select().from(shares).where(eq(shares.id, id)).get();
         if (!share || share.expiresAt <= at) return { status: "missing" } as const;
         if (share.lockedUntil && share.lockedUntil > at) return { status: "locked", until: share.lockedUntil } as const;
         if (!sameSecret(pin, open(key, share.pin, pinContext(id)))) {
+          wrong = true;
           const failed = share.failedAttempts + 1;
           if (failed >= MAX_ATTEMPTS) {
             const until = new Date(at.getTime() + LOCKOUT_MS);
@@ -92,7 +106,14 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
           tx.update(shares).set({ failedAttempts: 0, lockedUntil: null }).where(eq(shares.id, id)).run();
         }
         return { status: "ok", title: share.title, items: readItems(id, share.items), expiresAt: share.expiresAt } as const;
-      });
+      };
+      let result: Unlock;
+      try {
+        result = db.transaction(check);
+      } catch (error) {
+        if (wrong) uncounted.add(id);
+        throw error;
+      }
       if (result.status === "ok") {
         try {
           db.update(shares)
@@ -169,6 +190,7 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
 
     remove(id: string) {
       db.delete(shares).where(eq(shares.id, id)).run();
+      uncounted.delete(id);
     },
   };
 }

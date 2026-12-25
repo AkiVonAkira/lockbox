@@ -65,6 +65,30 @@ describe("shares", () => {
     expect(() => store.unlock(id, pin)).toThrow();
   });
 
+  test("a wrong PIN that cannot be counted keeps the share shut until a count can be written", () => {
+    const { db, store } = setup();
+    const { id, pin } = store.create({ title: "t", items: [page] });
+    const other = store.create({ title: "other", items: [page] });
+    const failure = (typed: string) => {
+      try {
+        return store.unlock(id, typed).status;
+      } catch (error) {
+        return String(error);
+      }
+    };
+    db.run(sql`PRAGMA query_only = ON`);
+    expect(failure(pin)).toBe("ok");
+    const wrong = failure("nope");
+    expect(wrong).toContain("readonly");
+    expect(failure(pin)).toBe(wrong);
+    expect(store.unlock(other.id, other.pin).status).toBe("ok");
+    db.run(sql`PRAGMA query_only = OFF`);
+    expect(failure(pin)).toBe("ok");
+    // Unwritable again: it opens only if nothing is remembered from before.
+    db.run(sql`PRAGMA query_only = ON`);
+    expect(failure(pin)).toBe("ok");
+  });
+
   test("missing and expired shares answer the same, and extend brings one back", () => {
     const { store, advance } = setup();
     const { id, pin } = store.create({ title: "t", items: [page], expiresInDays: 1 });
