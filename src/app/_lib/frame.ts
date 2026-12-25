@@ -80,11 +80,13 @@ export const DEFAULT_HEIGHT = 600;
  * It cannot rewrite a style sheet from another origin, or a height the page's script works out from
  * its window. For those it tells the frame's own resizes from the page's changes. A height that moves
  * with the frame, or up to twice in the REACT ms after it, is a reaction: it grows the frame at most
- * FOLLOW times in a row, then once more when the page has been still for REACT ms, so real content that
- * came in that time is not cut. Any other change is the page's own, and is always reported.
+ * FOLLOW times in a row. After that the frame catches up when the page has been still for REACT ms, so
+ * real content that came in that time is not cut, and waits twice as long each time, CATCH times at
+ * most. The last one only grows, so a page that flips between two heights ends at the taller. Any other
+ * change is the page's own, and is always reported.
  */
 export const frameScript = (screen: number) => String.raw`(function(){
-var FOLLOW=4,REACT=300,SCREEN=${screen},last,sent,width,viewport,resized=-REACT,moves=0,follows=0,caughtUp,still,timer,seen=new WeakMap();
+var FOLLOW=4,REACT=300,CATCH=3,SCREEN=${screen},last,sent,width,viewport,resized=-REACT,moves=0,follows=0,catches=0,still,timer,seen=new WeakMap();
 function px(v,unit){return v.replace(unit,function(m,n){return n*SCREEN/100+"px";});}
 function pinStyle(s,root){for(var i=0;i<s.length;i++){var p=s[i],v=s.getPropertyValue(p),n=px(v,/(-?\d*\.?\d+)[sld]?vh\b/gi);if(root&&(p==="height"||p==="min-height"))n=px(n,/(\d*\.?\d+)%/g);if(n!==v)s.setProperty(p,n,s.getPropertyPriority(p));}}
 function isRoot(q){try{return !!q&&document.documentElement.matches(q);}catch(e){return false;}}
@@ -93,8 +95,8 @@ function pinSheet(s){var rules;try{rules=s.cssRules;}catch(e){return;}if(!rules|
 function pin(){var i,l=document.styleSheets;for(i=0;i<l.length;i++)pinSheet(l[i]);l=document.adoptedStyleSheets||[];for(i=0;i<l.length;i++)pinSheet(l[i]);l=document.querySelectorAll('[style*="vh" i]');for(i=0;i<l.length;i++)pinStyle(l[i].style,false);pinStyle(document.documentElement.style,true);}
 function measure(){var r=document.documentElement,b=document.body,top=r.getBoundingClientRect(),v=r.scrollHeight;if(v<=r.clientHeight){v=top.height;if(b)v=Math.max(v,b.getBoundingClientRect().top-top.top+b.scrollHeight);}return Math.ceil(v+innerHeight-r.clientHeight);}
 function send(v){sent=v;parent.postMessage({type:${JSON.stringify(HEIGHT_MESSAGE)},height:v},"*");}
-function catchUp(){if(last>sent&&!caughtUp){caughtUp=true;send(last);}}
-function report(){pin();var v=measure(),now=performance.now(),own=last===undefined||innerWidth!==width,withFrame=!own&&innerHeight!==viewport;width=innerWidth;viewport=innerHeight;if(withFrame){resized=now;moves=0;}if(v===last)return;last=v;clearTimeout(still);if(own||!withFrame&&(now-resized>REACT||++moves>2)){follows=0;caughtUp=false;}else if(withFrame&&v<=sent)return;else if(++follows>FOLLOW){still=setTimeout(catchUp,REACT);return;}send(v);}
+function catchUp(){if(last>sent||last<sent&&catches<CATCH-1){catches++;send(last);}}
+function report(){pin();var v=measure(),now=performance.now(),own=last===undefined||innerWidth!==width,withFrame=!own&&innerHeight!==viewport;width=innerWidth;viewport=innerHeight;if(withFrame){resized=now;moves=0;}if(v===last)return;last=v;clearTimeout(still);if(own||!withFrame&&(now-resized>REACT||++moves>2)){follows=catches=0;}else if(withFrame&&v<=sent)return;else if(++follows>FOLLOW){if(catches<CATCH)still=setTimeout(catchUp,REACT<<catches);return;}send(v);}
 function soon(){if(!timer)timer=setTimeout(function(){timer=0;report();},50);}
 window.addEventListener("message",function(e){if(e.source===parent&&e.data&&e.data.type===${JSON.stringify(MEASURE_MESSAGE)}){last=undefined;report();}});
 window.addEventListener("resize",report);

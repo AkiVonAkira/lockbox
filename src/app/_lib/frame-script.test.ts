@@ -140,9 +140,23 @@ describe("frame script", () => {
     }
   });
 
+  test("a page that changes again right after its quick steps still fits its frame", () => {
+    const quick = [700, 800, 900, 1000, 1100, 1200];
+    for (const next of [1600, 650]) {
+      const page = framed(() => 640);
+      expect(page.steps(quick, 100)).toBe(1200);
+      expect(page.change(() => next, 100)).toBe(next);
+    }
+    expect(framed(() => 640).steps([...quick, 650], 100)).toBe(650);
+  });
+
+  test("a page whose resize handler flips it between two heights ends at the taller", () => {
+    expect(framed((viewport) => (viewport > 600 ? 500 : 900), { handler: true }).height).toBe(900);
+  });
+
   test.each([false, true])("a page that chases its frame settles, and still shows what it adds (own resize handler: %p)", (handler) => {
     const page = framed((viewport) => viewport + 48, { handler });
-    expect(page.height).toBeLessThan(1000);
+    expect(page.height).toBeLessThan(1100);
     const grown = page.change((viewport) => Math.max(viewport, 2400) + 48);
     expect(grown).toBeGreaterThanOrEqual(2448);
     expect(grown).toBeLessThan(3000);
