@@ -9,6 +9,8 @@ const DAY = 86_400_000;
 /** Wrong PINs in a row before a share locks. At 73 bits the PIN is not guessable; this stops a script hammering one. */
 export const MAX_ATTEMPTS = 5;
 export const LOCKOUT_MS = 15 * 60_000;
+/** The lock after one wrong PIN that could not be counted: the same guessing rate as MAX_ATTEMPTS per LOCKOUT_MS. */
+export const UNCOUNTED_LOCK_MS = LOCKOUT_MS / MAX_ATTEMPTS;
 /** Expired shares stay in the admin list this long, so one can still be extended, then go. */
 export const PURGE_AFTER_MS = 30 * DAY;
 
@@ -33,9 +35,8 @@ export type ShareSummary = {
 const pinContext = (id: string) => `lockbox/pin/${id}`;
 const itemsContext = (id: string) => `lockbox/items/${id}`;
 
-export function createShares(db: Db, key: Buffer, now: () => Date = () => new Date()) {
-  /** Shares with a wrong PIN whose count could not be written. Each stays shut until that count is written. */
-  const uncounted = new Set<string>();
+/** `held` maps a share's id to the end of its lock in memory, for a wrong PIN that could not be counted. */
+export function createShares(db: Db, key: Buffer, now: () => Date = () => new Date(), held = new Map<string, Date>()) {
   const row = (id: string) => db.select().from(shares).where(eq(shares.id, id)).get();
   const readItems = (id: string, sealed: string) => Item.array().parse(JSON.parse(open(key, sealed, itemsContext(id))));
 
@@ -70,27 +71,18 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
 
     /**
      * Checks a PIN and returns the items only when it matches. A missing and an expired share answer
-     * the same, so a guessed id says nothing. The check and the wrong-PIN counter are one transaction:
-     * a wrong PIN that cannot be counted is an error, and a count that cannot be reset keeps the share
-     * shut. The view count is written after it and may fail: a full disk does not keep a share shut.
-     *
-     * A count that could not be written is written by the next try, before its PIN is compared. While that
-     * fails, a right and a wrong PIN get the same error after the same work.
+     * the same, so a guessed id says nothing. A wrong PIN whose count cannot be written is an error and
+     * locks the share in memory for UNCOUNTED_LOCK_MS. A lock, stored or in memory, answers before the PIN
+     * is compared. The view count may fail: a full disk does not keep a share shut.
      */
     unlock(id: string, pin: string): Unlock {
       const at = now();
-      if (uncounted.has(id)) {
-        db.update(shares)
-          .set({ failedAttempts: sql`${shares.failedAttempts} + 1` })
-          .where(eq(shares.id, id))
-          .run();
-        uncounted.delete(id);
-      }
       let wrong = false;
       const check = (tx: Pick<Db, "select" | "update">): Unlock => {
         const share = tx.select().from(shares).where(eq(shares.id, id)).get();
         if (!share || share.expiresAt <= at) return { status: "missing" } as const;
-        if (share.lockedUntil && share.lockedUntil > at) return { status: "locked", until: share.lockedUntil } as const;
+        const until = new Date(Math.max(share.lockedUntil?.getTime() ?? 0, held.get(id)?.getTime() ?? 0));
+        if (until > at) return { status: "locked", until } as const;
         if (!sameSecret(pin, open(key, share.pin, pinContext(id)))) {
           wrong = true;
           const failed = share.failedAttempts + 1;
@@ -111,7 +103,10 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
       try {
         result = db.transaction(check);
       } catch (error) {
-        if (wrong) uncounted.add(id);
+        if (wrong) {
+          for (const [other, until] of held) if (until <= at) held.delete(other);
+          held.set(id, new Date(at.getTime() + UNCOUNTED_LOCK_MS));
+        }
         throw error;
       }
       if (result.status === "ok") {
@@ -169,12 +164,14 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
       const target = new Date(now().getTime() + days * DAY);
       const expiresAt = share.expiresAt > target ? share.expiresAt : target;
       db.update(shares).set({ expiresAt, lockedUntil: null, failedAttempts: 0 }).where(eq(shares.id, id)).run();
+      held.delete(id);
       return expiresAt;
     },
 
     /** Ends a lockout early, for a viewer who mistyped and asked. */
     clearLockout(id: string) {
       db.update(shares).set({ lockedUntil: null, failedAttempts: 0 }).where(eq(shares.id, id)).run();
+      held.delete(id);
     },
 
     /** A new PIN, so the old one stops working. */
@@ -185,12 +182,13 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
         .set({ pin: seal(key, pin, pinContext(id)), lockedUntil: null, failedAttempts: 0 })
         .where(eq(shares.id, id))
         .run();
+      held.delete(id);
       return pin;
     },
 
     remove(id: string) {
       db.delete(shares).where(eq(shares.id, id)).run();
-      uncounted.delete(id);
+      held.delete(id);
     },
   };
 }
