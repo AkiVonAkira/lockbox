@@ -4,7 +4,7 @@ Pages behind a PIN. Viewers use `LOCKBOX_PUBLIC_URL`; admins and uploads use `LO
 
 - Never open, print, or inspect `.env` or any `.env.*` file except `.env.example`. Secrets never go in git.
 - A share's PIN is a credential. Print it only to the person who asked for the share. Do not put one in a commit, an issue, a PR, or a log.
-- The public URL serves only what `PUBLIC_PATHS` in `src/server/auth/hosts.ts` names. A new route is private until it is added there. Keep the admin page, sign-in, and the upload API off it.
+- The public URL serves only what `PUBLIC_PATHS` in `src/server/auth/hosts.ts` names. A new route is private until it is added there. Keep the admin page, sign-in, and the upload API off it. The middleware enforces this for every route but `POST /api/shares`, which calls `admit` itself so that its 20 MB body limit applies to nothing else.
 - With only `LOCKBOX_PUBLIC_URL` set, there is no admin origin. Keep that default closed: a missing setting must never put the admin page on the public URL.
 - Never add `allow-same-origin` to the item frames. Pages run their own scripts.
 - `LOCKBOX_KEY` seals every PIN and item. Never rotate or remove it on a deployed app: every share becomes unreadable.

@@ -15,9 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { shareMessage } from "../src/domain/share";
-
-/** The middleware's body limit is 21 MB (next.config.js). Past it the upload fails with no useful answer, so stop here first. */
-const MAX_UPLOAD_BYTES = 20_000_000;
+import { MAX_UPLOAD_BYTES } from "../src/server/body";
 
 /** Removes the theme style and bootstrap script T3's html_render puts after <head>. */
 export function stripT3(html: string) {

@@ -8,8 +8,8 @@ import "./src/env.js";
 const config = {
   // Standalone output keeps the container to the server and its traced files.
   output: "standalone",
-  // Middleware buffers the body, 10 MB by default. An upload is up to 20 MB of pages.
-  experimental: { middlewareClientMaxBodySize: "21mb" },
+  // Middleware holds a copy of the body, 10 MB by default. The upload API, the one large body, does not pass through it.
+  experimental: { middlewareClientMaxBodySize: "64kb" },
   // Lockbox pages are never cached by a proxy, and never framed by another site.
   headers: async () => [
     {

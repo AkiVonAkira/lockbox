@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ShareId } from "~/domain/share";
+import { readJson, UNLOCK_BODY_BYTES } from "~/server/body";
 import { sharesStore } from "~/server/db";
 import { noStore as json } from "~/server/http";
 
@@ -12,7 +13,9 @@ const Body = z.object({ pin: z.string().min(1).max(64) });
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const id = ShareId.safeParse((await params).id);
   if (!id.success) return json({ error: "missing" }, 404);
-  const body = Body.safeParse(await request.json().catch(() => null));
+  const read = await readJson(request, UNLOCK_BODY_BYTES);
+  if (!read) return json({ error: "too large" }, 413);
+  const body = Body.safeParse(read.json);
   if (!body.success) return json({ error: "invalid" }, 400);
   const result = sharesStore().unlock(id.data, body.data.pin);
   switch (result.status) {

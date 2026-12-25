@@ -69,6 +69,17 @@ export function requestOrigin(headers: Headers, dev = false, origins = configure
   return null;
 }
 
+/**
+ * The origin a request may use for this path, or the answer that refuses it: 400 on a host Lockbox does
+ * not answer on, 404 for a path that origin does not serve.
+ */
+export function admit(headers: Headers, path: string, dev = false, origins = configured()): { origin: string } | { refusal: Response } {
+  const origin = requestOrigin(headers, dev, origins);
+  if (!origin) return { refusal: new Response("Unknown host\n", { status: 400 }) };
+  if (!servedOn(origin, path, origins)) return { refusal: new Response("Not found\n", { status: 404 }) };
+  return { origin };
+}
+
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /** A write counts only when the browser says it came from the page's own origin. */

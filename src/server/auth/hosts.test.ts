@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { originsFromEnv, requestOrigin, servedOn } from "./hosts";
+import { admit, originsFromEnv, requestOrigin, servedOn } from "./hosts";
 
 const headers = (host: string, forwarded?: string) => new Headers({ host, ...(forwarded ? { "x-forwarded-host": forwarded } : {}) });
 
@@ -37,6 +37,13 @@ describe("hosts", () => {
       expect([path, servedOn(pub, path, split)]).toEqual([path, false]);
       expect([path, servedOn("https://lockbox.internal", path, split)]).toEqual([path, true]);
     }
+  });
+
+  test("an upload is refused on the public host and on an unknown one", () => {
+    const answer = (host: string) => admit(headers(host), "/api/shares", false, split);
+    expect(answer("lockbox.internal")).toEqual({ origin: "https://lockbox.internal" });
+    expect(answer("share.example.com")).toMatchObject({ refusal: { status: 404 } });
+    expect(answer("other.example.com")).toMatchObject({ refusal: { status: 400 } });
   });
 
   test("with nothing set, localhost:3000 serves everything", () => {
