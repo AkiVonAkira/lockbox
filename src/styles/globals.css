@@ -52,6 +52,7 @@
   .btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
     border: 1px solid var(--line);
     background: rgba(26, 28, 29, 0.55);
@@ -244,7 +245,8 @@
     background: rgba(26, 28, 29, 0.7);
     border-radius: 8px;
     padding: 9px 12px;
-    font-size: 15px;
+    /* iOS zooms the page when a field under 16px gets focus. */
+    font-size: 16px;
     text-align: center;
   }
   .notice {
