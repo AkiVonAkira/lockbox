@@ -9,8 +9,6 @@ const DAY = 86_400_000;
 /** Wrong PINs in a row before a share locks. At 73 bits the PIN is not guessable; this stops a script hammering one. */
 export const MAX_ATTEMPTS = 5;
 export const LOCKOUT_MS = 15 * 60_000;
-/** The lock after one wrong PIN that could not be counted: the same guessing rate as MAX_ATTEMPTS per LOCKOUT_MS. */
-export const UNCOUNTED_LOCK_MS = LOCKOUT_MS / MAX_ATTEMPTS;
 /** Expired shares stay in the admin list this long, so one can still be extended, then go. */
 export const PURGE_AFTER_MS = 30 * DAY;
 
@@ -72,8 +70,9 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
     /**
      * Checks a PIN and returns the items only when it matches. A missing and an expired share answer
      * the same, so a guessed id says nothing. A wrong PIN whose count cannot be written is an error and
-     * locks the share in memory for UNCOUNTED_LOCK_MS. A lock, stored or in memory, answers before the PIN
-     * is compared. The view count may fail: a full disk does not keep a share shut.
+     * locks the share in memory for LOCKOUT_MS, so MAX_ATTEMPTS in that time stays the most anyone can try.
+     * A lock, stored or in memory, answers before the PIN is compared. The view count may fail: a full disk
+     * does not keep a share shut.
      */
     unlock(id: string, pin: string): Unlock {
       const at = now();
@@ -105,7 +104,7 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
       } catch (error) {
         if (wrong) {
           for (const [other, until] of held) if (until <= at) held.delete(other);
-          held.set(id, new Date(at.getTime() + UNCOUNTED_LOCK_MS));
+          held.set(id, new Date(at.getTime() + LOCKOUT_MS));
         }
         throw error;
       }

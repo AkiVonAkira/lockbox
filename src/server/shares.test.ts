@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm";
 
 import { openDb } from "./db/open";
 import { shares as table } from "./db/schema";
-import { type Shares, LOCKOUT_MS, MAX_ATTEMPTS, PURGE_AFTER_MS, UNCOUNTED_LOCK_MS, createShares } from "./shares";
+import { type Shares, LOCKOUT_MS, MAX_ATTEMPTS, PURGE_AFTER_MS, createShares } from "./shares";
 
 const DAY = 86_400_000;
 
@@ -84,12 +84,12 @@ describe("shares", () => {
       expect(answer(id, "nope")).toBe("error");
       for (let i = 0; i < 20; i++) expect(answer(id, i % 2 ? pin : "nope")).toBe("locked");
       expect(answer(other.id, other.pin)).toBe("ok");
-      advance(UNCOUNTED_LOCK_MS);
+      advance(LOCKOUT_MS);
     }
     expect(answer(id, pin)).toBe("ok");
   });
 
-  test("when only the write that locks fails, one wrong PIN is compared per window", () => {
+  test("when only the write that locks fails, a window still compares at most MAX_ATTEMPTS wrong PINs", () => {
     const { db, store, answer, advance } = setup();
     const { id, pin } = store.create({ title: "t", items: [page] });
     db.run(sql`CREATE TRIGGER full BEFORE UPDATE OF locked_until ON shares BEGIN SELECT RAISE(ABORT, 'full'); END`);
@@ -97,7 +97,7 @@ describe("shares", () => {
     for (let window = 0; window < 3; window++) {
       expect(answer(id, "nope")).toBe("error");
       for (let i = 0; i < 20; i++) expect(answer(id, i % 2 ? pin : "nope")).toBe("locked");
-      advance(UNCOUNTED_LOCK_MS);
+      advance(LOCKOUT_MS);
     }
     db.run(sql`DROP TRIGGER full`);
     expect(answer(id, pin)).toBe("ok");
@@ -123,7 +123,7 @@ describe("shares", () => {
     const [a, b, c] = ["a", "b", "c"].map((title) => store.create({ title, items: [page] }).id) as [string, string, string];
     writable(false);
     answer(a, "nope");
-    advance(UNCOUNTED_LOCK_MS - 1);
+    advance(LOCKOUT_MS - 1);
     answer(b, "nope");
     expect([...held.keys()]).toEqual([a, b]);
     advance(1);
