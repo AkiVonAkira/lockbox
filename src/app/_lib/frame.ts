@@ -63,15 +63,52 @@ export const HEIGHT_MESSAGE = "lockbox/height";
  */
 export const MEASURE_MESSAGE = "lockbox/measure";
 
-// Reports the page's height whenever it changes or the viewer asks, and opens http(s) links in a new
-// tab rather than inside the frame. The page's own later :root rules still win over the variables.
-const SCRIPT = `(function(){var h;function z(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;parent.postMessage({type:${JSON.stringify(HEIGHT_MESSAGE)},height:v},"*");}window.addEventListener("message",function(e){if(e.source===parent&&e.data&&e.data.type===${JSON.stringify(MEASURE_MESSAGE)}){h=undefined;z();}});if(window.ResizeObserver){var o=new ResizeObserver(z);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body);});}document.addEventListener("DOMContentLoaded",z);window.addEventListener("load",z);document.addEventListener("click",function(e){var l=e.target&&e.target.closest&&e.target.closest("a[href]");if(l&&/^https?:/i.test(l.href)){l.target="_blank";l.rel="noopener noreferrer";}},true);})();`;
+/** The frame's height until its page reports one, for an item that names none. */
+export const DEFAULT_HEIGHT = 600;
 
-const HEAD =
+/**
+ * The script in every frame. It reports the page's height and opens http(s) links in a new tab
+ * rather than inside the frame.
+ *
+ * The frame is as tall as its page, so a page sized to its viewport would chase its own height. The
+ * script gives such a page a fixed viewport to be sized to instead: it rewrites vh, svh, lvh, and dvh
+ * lengths, and percentage heights on the root element, to pixels of a screen "screen" tall. Every
+ * other percentage height hangs off the root's.
+ *
+ * It cannot rewrite a style sheet from another origin, or a height the page's script works out from
+ * its window. For those it tells the frame's own resizes from the page's changes. A height that moves
+ * with the frame, or up to twice in the REACT ms after it, is a reaction: it grows the frame at most
+ * FOLLOW times in a row, then once more when the page has been still for REACT ms, so real content that
+ * came in that time is not cut. Any other change is the page's own, and is always reported.
+ */
+export const frameScript = (screen: number) => String.raw`(function(){
+var FOLLOW=4,REACT=300,SCREEN=${screen},last,sent,width,viewport,resized=-REACT,moves=0,follows=0,caughtUp,still,timer,seen=new WeakMap();
+function px(v,unit){return v.replace(unit,function(m,n){return n*SCREEN/100+"px";});}
+function pinStyle(s,root){for(var i=0;i<s.length;i++){var p=s[i],v=s.getPropertyValue(p),n=px(v,/(-?\d*\.?\d+)[sld]?vh\b/gi);if(root&&(p==="height"||p==="min-height"))n=px(n,/(\d*\.?\d+)%/g);if(n!==v)s.setProperty(p,n,s.getPropertyPriority(p));}}
+function isRoot(q){try{return !!q&&document.documentElement.matches(q);}catch(e){return false;}}
+function pinRules(rules){for(var i=0;i<rules.length;i++){var r=rules[i];if(r.style)pinStyle(r.style,isRoot(r.selectorText));if(r.cssRules)pinRules(r.cssRules);if(r.styleSheet)pinSheet(r.styleSheet);}}
+function pinSheet(s){var rules;try{rules=s.cssRules;}catch(e){return;}if(!rules||seen.get(s)===rules.length)return;seen.set(s,rules.length);pinRules(rules);}
+function pin(){var i,l=document.styleSheets;for(i=0;i<l.length;i++)pinSheet(l[i]);l=document.adoptedStyleSheets||[];for(i=0;i<l.length;i++)pinSheet(l[i]);l=document.querySelectorAll('[style*="vh" i]');for(i=0;i<l.length;i++)pinStyle(l[i].style,false);pinStyle(document.documentElement.style,true);}
+function measure(){var r=document.documentElement,b=document.body,top=r.getBoundingClientRect(),v=r.scrollHeight;if(v<=r.clientHeight){v=top.height;if(b)v=Math.max(v,b.getBoundingClientRect().top-top.top+b.scrollHeight);}return Math.ceil(v+innerHeight-r.clientHeight);}
+function send(v){sent=v;parent.postMessage({type:${JSON.stringify(HEIGHT_MESSAGE)},height:v},"*");}
+function catchUp(){if(last>sent&&!caughtUp){caughtUp=true;send(last);}}
+function report(){pin();var v=measure(),now=performance.now(),own=last===undefined||innerWidth!==width,withFrame=!own&&innerHeight!==viewport;width=innerWidth;viewport=innerHeight;if(withFrame){resized=now;moves=0;}if(v===last)return;last=v;clearTimeout(still);if(own||!withFrame&&(now-resized>REACT||++moves>2)){follows=0;caughtUp=false;}else if(withFrame&&v<=sent)return;else if(++follows>FOLLOW){still=setTimeout(catchUp,REACT);return;}send(v);}
+function soon(){if(!timer)timer=setTimeout(function(){timer=0;report();},50);}
+window.addEventListener("message",function(e){if(e.source===parent&&e.data&&e.data.type===${JSON.stringify(MEASURE_MESSAGE)}){last=undefined;report();}});
+window.addEventListener("resize",report);
+["load","click","input","transitionend","animationend"].forEach(function(t){document.addEventListener(t,soon,true);});
+if(window.MutationObserver)new MutationObserver(soon).observe(document,{subtree:true,childList:true,characterData:true,attributes:true});
+if(window.ResizeObserver){var o=new ResizeObserver(report);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body);});}
+document.addEventListener("DOMContentLoaded",report);window.addEventListener("load",report);
+document.addEventListener("click",function(e){var l=e.target&&e.target.closest&&e.target.closest("a[href]");if(l&&/^https?:/i.test(l.href)){l.target="_blank";l.rel="noopener noreferrer";}},true);
+})();`;
+
+// The page's own later :root rules still win over the variables.
+const headFor = (screen: number) =>
   '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
   `<style>:root{color-scheme:dark;${Object.entries(VARIABLES)
     .map(([k, v]) => `${k}:${v};`)
-    .join("")}}${BASE_CSS}</style><script>${SCRIPT}</script>`;
+    .join("")}}${BASE_CSS}</style><script>${frameScript(screen)}</script>`;
 
 /**
  * Comments and raw-text elements blanked to the same length, so a `<head>` inside a script string or
@@ -94,16 +131,20 @@ const openTagEnd = (scan: string, name: string) => {
   return close === -1 ? -1 : close + 1;
 };
 
-/** The page with Lockbox's head inserted first, so the page's own styles come after and win. */
-export function frameDocument(html: string): string {
+/**
+ * The page with Lockbox's head inserted first, so the page's own styles come after and win. `screen` is
+ * the height, in pixels, that the page's viewport units and root percentages stand for.
+ */
+export function frameDocument(html: string, screen = DEFAULT_HEIGHT): string {
+  const insert = headFor(screen);
   const scan = blankNonMarkup(html);
   const head = openTagEnd(scan, "head");
-  if (head !== -1) return html.slice(0, head) + HEAD + html.slice(head);
+  if (head !== -1) return html.slice(0, head) + insert + html.slice(head);
   const root = openTagEnd(scan, "html");
-  if (root !== -1) return `${html.slice(0, root)}<head>${HEAD}</head>${html.slice(root)}`;
+  if (root !== -1) return `${html.slice(0, root)}<head>${insert}</head>${html.slice(root)}`;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  if (doctype) return `${html.slice(0, doctype[0].length)}<head>${HEAD}</head>${html.slice(doctype[0].length)}`;
-  return `<!doctype html><head>${HEAD}</head>${html}`;
+  if (doctype) return `${html.slice(0, doctype[0].length)}<head>${insert}</head>${html.slice(doctype[0].length)}`;
+  return `<!doctype html><head>${insert}</head>${html}`;
 }
 
 /** A height a frame reported, if `data` is one. */

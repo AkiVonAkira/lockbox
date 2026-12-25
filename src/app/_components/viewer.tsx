@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { type Item } from "~/domain/share";
-import { frameDocument, MEASURE_MESSAGE, readHeight } from "../_lib/frame";
+import { DEFAULT_HEIGHT, frameDocument, MEASURE_MESSAGE, readHeight } from "../_lib/frame";
 
 const MIN_HEIGHT = 80;
 const MAX_HEIGHT = 20_000;
@@ -14,8 +14,9 @@ const MAX_HEIGHT = 20_000;
  */
 function HtmlFrame({ item }: { item: Extract<Item, { kind: "html" }> }) {
   const ref = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState(item.height ?? 600);
-  const doc = useMemo(() => frameDocument(item.html), [item.html]);
+  const initial = item.height ?? DEFAULT_HEIGHT;
+  const [height, setHeight] = useState(initial);
+  const doc = useMemo(() => frameDocument(item.html, initial), [item.html, initial]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
