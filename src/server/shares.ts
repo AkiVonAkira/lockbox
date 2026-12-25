@@ -1,4 +1,4 @@
-import { count, desc, eq, gt, lt } from "drizzle-orm";
+import { count, desc, eq, gt, lt, sql } from "drizzle-orm";
 
 import { Item, NewShare } from "~/domain/share";
 import { generateId, generatePin, open, sameSecret, seal } from "./crypto";
@@ -68,12 +68,14 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
 
     /**
      * Checks a PIN and returns the items only when it matches. A missing and an expired share answer
-     * the same, so a guessed id says nothing. The check and the counter update are one transaction.
+     * the same, so a guessed id says nothing. The check and the wrong-PIN counter are one transaction:
+     * a wrong PIN that cannot be counted is an error, and a count that cannot be reset keeps the share
+     * shut. The view count is written after it and may fail: a full disk does not keep a share shut.
      */
     unlock(id: string, pin: string): Unlock {
-      return db.transaction((tx) => {
+      const at = now();
+      const result = db.transaction((tx): Unlock => {
         const share = tx.select().from(shares).where(eq(shares.id, id)).get();
-        const at = now();
         if (!share || share.expiresAt <= at) return { status: "missing" } as const;
         if (share.lockedUntil && share.lockedUntil > at) return { status: "locked", until: share.lockedUntil } as const;
         if (!sameSecret(pin, open(key, share.pin, pinContext(id)))) {
@@ -86,12 +88,22 @@ export function createShares(db: Db, key: Buffer, now: () => Date = () => new Da
           tx.update(shares).set({ failedAttempts: failed }).where(eq(shares.id, id)).run();
           return { status: "wrong", remaining: MAX_ATTEMPTS - failed } as const;
         }
-        tx.update(shares)
-          .set({ failedAttempts: 0, lockedUntil: null, views: share.views + 1, lastViewedAt: at })
-          .where(eq(shares.id, id))
-          .run();
+        if (share.failedAttempts || share.lockedUntil) {
+          tx.update(shares).set({ failedAttempts: 0, lockedUntil: null }).where(eq(shares.id, id)).run();
+        }
         return { status: "ok", title: share.title, items: readItems(id, share.items), expiresAt: share.expiresAt } as const;
       });
+      if (result.status === "ok") {
+        try {
+          db.update(shares)
+            .set({ views: sql`${shares.views} + 1`, lastViewedAt: at })
+            .where(eq(shares.id, id))
+            .run();
+        } catch (error) {
+          console.error("A share opened, but its view was not counted:", error);
+        }
+      }
+      return result;
     },
 
     /** Every share, newest first, with its PIN. Admin only. */

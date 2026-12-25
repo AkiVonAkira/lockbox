@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 
+import { sql } from "drizzle-orm";
+
 import { openDb } from "./db/open";
 import { shares as table } from "./db/schema";
 import { LOCKOUT_MS, MAX_ATTEMPTS, PURGE_AFTER_MS, createShares } from "./shares";
@@ -44,6 +46,23 @@ describe("shares", () => {
     for (let i = 1; i < MAX_ATTEMPTS; i++) store.unlock(id, "nope");
     expect(store.unlock(id, pin).status).toBe("ok");
     expect(store.unlock(id, "nope")).toEqual({ status: "wrong", remaining: MAX_ATTEMPTS - 1 });
+  });
+
+  test("a view that cannot be counted still opens the share", () => {
+    const { db, store } = setup();
+    const { id, pin } = store.create({ title: "t", items: [page] });
+    db.run(sql`CREATE TRIGGER full BEFORE UPDATE OF views ON shares BEGIN SELECT RAISE(ABORT, 'full'); END`);
+    expect(store.unlock(id, pin)).toMatchObject({ status: "ok", items: [page] });
+    expect(store.list()[0]).toMatchObject({ views: 0, lastViewedAt: null });
+  });
+
+  test("a wrong-PIN count that cannot be written or reset keeps the share shut", () => {
+    const { db, store } = setup();
+    const { id, pin } = store.create({ title: "t", items: [page] });
+    store.unlock(id, "nope");
+    db.run(sql`CREATE TRIGGER full BEFORE UPDATE OF failed_attempts ON shares BEGIN SELECT RAISE(ABORT, 'full'); END`);
+    expect(() => store.unlock(id, "nope")).toThrow();
+    expect(() => store.unlock(id, pin)).toThrow();
   });
 
   test("missing and expired shares answer the same, and extend brings one back", () => {
