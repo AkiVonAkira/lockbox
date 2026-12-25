@@ -49,9 +49,11 @@ const VARIABLES: Record<string, string> = {
   "--font-mono": '"SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
 };
 
+// The frame is as tall as its page, so only the sideways scrollbar shows: it is the one sign that a wide page goes on.
 const BASE_CSS =
-  "html{background:var(--background);color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;scrollbar-width:none}" +
-  "html::-webkit-scrollbar{display:none}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}";
+  "html{background:var(--background);color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}" +
+  "html::-webkit-scrollbar{width:0;height:8px}html::-webkit-scrollbar-thumb{background:var(--muted-foreground);border-radius:4px}" +
+  "@supports not selector(::-webkit-scrollbar){html{scrollbar-width:thin}}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}";
 
 /** The message a frame posts to the viewer with its content height. */
 export const HEIGHT_MESSAGE = "lockbox/height";
